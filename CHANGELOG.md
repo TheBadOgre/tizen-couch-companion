@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.2.0 - 2026-11-29
 
 - Sleep right after a wake: the TV is switched off even if it did not answer for a moment (a TV that
   is starting up looked "offline" and was left on). Wake on input ignores a TV turned on in the last
