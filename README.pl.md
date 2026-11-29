@@ -14,7 +14,7 @@ chmury, konta i dodatkowego sprzętu.
 | wyłącza się / uruchamia ponownie | gaśnie / zostaje włączony (do wyboru) |
 
 Opcjonalnie: włączanie telewizora myszą lub klawiaturą; ponowne wyłączanie telewizora, który sam
-włączył się po wyłączeniu pilotem; włączanie telewizora kilka sekund po wybudzeniu (domyślnie 15),
+włączył się po wyłączeniu pilotem; włączanie telewizora kilka sekund po wybudzeniu (domyślnie 20),
 dla kart AMD, które inaczej nie dają obrazu (domyślnie włączone przy karcie AMD).
 
 ## Instalacja

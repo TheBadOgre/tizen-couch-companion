@@ -40,8 +40,8 @@ and task names).
   TV commands: it also happens with a single powerOn, and with the TV left on (YouTube) during the
   sleep. A refresh-rate change, display redetection, Win+Ctrl+Shift+B and switching the TV to
   another input and back do not help; only a real re-plug or another sleep/wake does - or the TV
-  coming on later after the resume. Option `tvOnDelayAfterResume`: 15 s worked every time, 10 s
-  did not (RX 6700 XT, driver 32.0.21045.29003, TV on HDMI3).
+  coming on later after the resume. Option `tvOnDelayAfterResume`: 20 s (15 s was not always enough, 10 s
+  did not; RX 6700 XT, driver 32.0.21045.29003, TV on HDMI3).
 - **"on" right after a powerOff is not "on":** after sleeps of 10-51 s the TV answered `on` at the
   resume and went offline seconds later. When the TV was switched off for the sleep, the power-on
   waits for IP Control to confirm powerOn (or 10 s of "on").

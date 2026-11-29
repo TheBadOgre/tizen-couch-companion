@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.1 - 2026-11-29
+
+- Setup app: TV-on delay after waking defaults to 20 s (15 s was not always enough).
+
 ## 2.2.0 - 2026-11-29
 
 - Sleep right after a wake: the TV is switched off even if it did not answer for a moment (a TV that

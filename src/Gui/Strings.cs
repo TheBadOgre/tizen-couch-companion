@@ -76,7 +76,7 @@ static class S
     public static string KeepOff { get { return T("Switch the TV off again if it turns itself back on after the remote", "Wyłączaj ponownie TV, który sam się włączył po wyłączeniu pilotem"); } }
     public static string KeepOffHint { get { return T("Game controllers do not count as using the PC; leave this off if you turn the TV on with the remote soon after switching it off.", "Pad nie liczy się jako używanie komputera; zostaw wyłączone, jeśli włączasz TV pilotem krótko po wyłączeniu."); } }
     public static string TvOnDelay { get { return T("Turn the TV on only some seconds after waking", "Włączaj TV dopiero po kilku sekundach od wybudzenia"); } }
-    public static string TvOnDelayHint { get { return T("For AMD graphics cards that show no picture when the TV comes on right after waking. Seconds (default 15):", "Dla kart AMD, które nie dają obrazu, gdy TV włącza się zaraz po wybudzeniu. Sekundy (domyślnie 15):"); } }
+    public static string TvOnDelayHint { get { return T("For AMD graphics cards that show no picture when the TV comes on right after waking. Seconds (default 20):", "Dla kart AMD, które nie dają obrazu, gdy TV włącza się zaraz po wybudzeniu. Sekundy (domyślnie 20):"); } }
     public static string ErrTvOnDelay { get { return T("Enter 1-120 seconds for turning the TV on after waking.", "Podaj 1-120 sekund dla włączania TV po wybudzeniu."); } }
     public static string PowerTest { get { return T("Test during installation (TV turns off and on, ~1 min)", "Test podczas instalacji (TV wyłączy się i włączy, ~1 min)"); } }
 

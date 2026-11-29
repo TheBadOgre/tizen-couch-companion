@@ -149,8 +149,8 @@ static class Backend
         public int GraceSeconds, TvOnDelay;
     }
 
-    // Default delay: worked with an AMD RX 6700 XT (10 s did not), see docs/how-it-works.md.
-    public const int TvOnDelaySeconds = 15;
+    // Default delay: needed with an AMD RX 6700 XT (15 s was not always enough), see docs/how-it-works.md.
+    public const int TvOnDelaySeconds = 20;
 
     // An AMD/Radeon display adapter is installed (its HDMI output can stay black when the TV comes on
     // right after a resume).
