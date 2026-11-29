@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Sleep right after a wake: the TV is switched off even if it did not answer for a moment (a TV that
+  is starting up looked "offline" and was left on). Wake on input ignores a TV turned on in the last
+  30 s.
+- Setup app: "Turn the TV on only some seconds after waking" with the seconds (default 15), on by
+  default with an AMD graphics card (an RX 6700 XT gave no HDMI picture when the TV came on right
+  after the resume; 10 s was not enough). Config `tvOnDelayAfterResume`, `Install.ps1 -TvOnDelay <s>`.
+- IP Control: a TV that accepts only one connection at a time is detected; no connection is kept
+  open for sleep then (it blocked input reads and switching).
+
 ## 2.1.0 - 2026-11-29
 
 - Sleep: the TV-off request waits for the TV's answer and is resent on a new connection if none

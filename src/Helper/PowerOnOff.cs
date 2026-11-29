@@ -21,6 +21,7 @@ static partial class Program
     static readonly object resumeWakeLock = new object();
     static int resumeWakeEpoch = -1;   // epoch of the resume wake running now, -1 = none
     static readonly Stamp resumeWakeStarted = new Stamp();
+    static readonly Stamp tvTurnedOn = new Stamp();   // a power-on race ended with the TV on
 
     // A resume wake is running for this resume (one left over from before a sleep is stopping).
     static bool ResumeWakeRunning { get { lock (resumeWakeLock) return resumeWakeEpoch >= 0 && resumeWakeEpoch == PowerEpoch; } }
@@ -44,18 +45,31 @@ static partial class Program
 
     static void ResumeWake(int epoch, bool offAtSleep)
     {
+        DateTime since = Clock.Now;   // ~the resume (times in the log count from here, the delay included)
         try
         {
+            // Option tvOnDelayAfterResume: with an AMD RX 6700 XT the PC's HDMI output stays black when
+            // the TV comes on within a few seconds of the resume, and works when it comes on ~20 s later.
+            int delay = tvOnDelay;
+            if (delay > 0 && resumedAt.Within(delay) && TvState(800) != TvOn)
+            {
+                Log("resume: TV on in " + delay + " s after the resume (tvOnDelayAfterResume)");
+                while (resumedAt.Within(delay))
+                {
+                    if (PowerEpoch != epoch) { Log("resume: stopped - the PC went to sleep again"); return; }
+                    Thread.Sleep(250);
+                }
+            }
             TurnOnRace race = new TurnOnRace("resume", epoch);
             race.OffAtSleep = offAtSleep;
             bool on = race.Run(ResumeWakeSeconds);
             if (race.Cancelled) { Log("resume: stopped - the PC went to sleep again"); return; }
             if (on)
             {
-                Log("resume: TV on " + Secs(race.Started) + " s after resume (" + race.How() + ")");
+                Log("resume: TV on " + Secs(since) + " s after resume (" + race.How() + ")");
                 // Bring it to the PC. If it was already on, someone used it meanwhile (another
                 // input, or an app we may not recognise): switch even if it reports the PC input.
-                EnsurePcInput("resume", race.Started, race.WasOn, epoch);
+                EnsurePcInput("resume", since, race.WasOn, epoch);
                 return;
             }
             Log("resume: TV did not turn on within " + ResumeWakeSeconds + " s (" + race.How() + ")");
@@ -143,7 +157,7 @@ static partial class Program
                         if (onSince == DateTime.MinValue) onSince = Clock.Now;
                         if (!OffAtSleep || !HasIpControl || IpAnswers > 0 ||
                             (Clock.Now - onSince).TotalSeconds >= UnconfirmedOnSeconds)
-                        { SetTvState(TvOn); return true; }
+                        { SetTvState(TvOn); tvTurnedOn.Set(); return true; }
                         if (!waitLogged)
                         {
                             waitLogged = true;

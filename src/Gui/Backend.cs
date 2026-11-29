@@ -23,6 +23,7 @@ sealed class InstalledConfig
     public string Ip = "", Mac = "", PcInput = "";
     public bool KeepOnRestart = true, WakeOnInput, KeepOff, IpControlPaired;
     public int GraceSeconds = 15;
+    public int? TvOnDelay;   // null = not in the config (older install)
 }
 
 sealed class StatusInfo
@@ -145,7 +146,37 @@ static class Backend
     {
         public string TvIp, PcInput;
         public bool KeepOnRestart, WakeOnInput, KeepOff, PowerTest;
-        public int GraceSeconds;
+        public int GraceSeconds, TvOnDelay;
+    }
+
+    // Default delay: worked with an AMD RX 6700 XT (10 s did not), see docs/how-it-works.md.
+    public const int TvOnDelaySeconds = 15;
+
+    // An AMD/Radeon display adapter is installed (its HDMI output can stay black when the TV comes on
+    // right after a resume).
+    public static bool HasAmdGpu()
+    {
+        try
+        {
+            using (RegistryKey cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
+            {
+                if (cls == null) return false;
+                foreach (string sub in cls.GetSubKeyNames())
+                {
+                    try   // some subkeys ("Properties") cannot be opened
+                    {
+                        using (RegistryKey k = cls.OpenSubKey(sub))
+                        {
+                            object desc = k == null ? null : k.GetValue("DriverDesc");
+                            if (desc != null && Regex.IsMatch(desc.ToString(), "AMD|Radeon", RegexOptions.IgnoreCase)) return true;
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+        catch { }
+        return false;
     }
 
     public static int Install(InstallOptions o, Action<string> onLine)
@@ -156,6 +187,7 @@ static class Backend
                       " -KeepOff " + (o.KeepOff ? "Yes" : "No") +
                       " -PcInput " + (string.IsNullOrEmpty(o.PcInput) ? "-" : o.PcInput) +
                       " -WakeGraceSeconds " + o.GraceSeconds +
+                      " -TvOnDelay " + o.TvOnDelay +
                       (o.PowerTest ? "" : " -SkipPowerTest");
         return RunScript(Path.Combine(SrcDir, "Install.ps1"), args, onLine);
     }
@@ -196,6 +228,9 @@ static class Backend
             Match g = Regex.Match(json, "\"wakeOnInputGraceSeconds\"\\s*:\\s*(\\d+)");
             int grace;
             if (g.Success && int.TryParse(g.Groups[1].Value, out grace)) c.GraceSeconds = grace;
+            Match d = Regex.Match(json, "\"tvOnDelayAfterResume\"\\s*:\\s*(\\d+)");
+            int delay;
+            if (d.Success && int.TryParse(d.Groups[1].Value, out delay)) c.TvOnDelay = delay;
             return c;
         }
         catch { return null; }

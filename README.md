@@ -14,7 +14,8 @@ no extra hardware.
 | shuts down / restarts | turns off / stays on (configurable) |
 
 Optional: turn the TV on with the mouse or keyboard; switch it off again if it turns itself back on
-after the remote.
+after the remote; turn it on some seconds after a wake (default 15), for AMD graphics cards that
+show no picture otherwise (on by default with an AMD card).
 
 ## Install
 

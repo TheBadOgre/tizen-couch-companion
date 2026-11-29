@@ -19,7 +19,8 @@ and task names).
   - `inputSourceControl` reads/sets the input (`{"inputSource":"HDMI1"}`). `KEY_HDMI1..4` are
     ignored; `KEY_HDMI` only cycles.
   - One request per connection; an idle TLS connection stays open ≥ 60 s, so it can be opened in
-    advance.
+    advance. But at times (29.11) the TV refused every other handshake while one connection was
+    open; the helper then stops keeping one ready.
 - **Apps:** with an app on screen, `inputSource` still reports the last HDMI input. The TV cannot
   list the foreground app; `GET :8001/api/v2/applications/<id>` tells whether one app is `visible`.
 - **Do not ask many things at once.** Querying 7-13 apps in parallel right after power-on got answers
@@ -34,6 +35,13 @@ and task names).
 - So Wake-on-LAN (every 300 ms), powerOn (a new connection every 400 ms, ≤ 2 in flight) and the
   state poll (250 ms) run in parallel. `KEY_POWER` only if IP Control never answered: a toggle
   landing while the TV starts from powerOn switches it straight back off.
+- **AMD RX 6700 XT: no HDMI picture after resume** ("check the connection" on the TV), mostly on the
+  first wake; another sleep/wake cycle or re-plugging the cable brings it back. Not caused by the
+  TV commands: it also happens with a single powerOn, and with the TV left on (YouTube) during the
+  sleep. A refresh-rate change, display redetection, Win+Ctrl+Shift+B and switching the TV to
+  another input and back do not help; only a real re-plug or another sleep/wake does - or the TV
+  coming on later after the resume. Option `tvOnDelayAfterResume`: 15 s worked every time, 10 s
+  did not (RX 6700 XT, driver 32.0.21045.29003, TV on HDMI3).
 - **"on" right after a powerOff is not "on":** after sleeps of 10-51 s the TV answered `on` at the
   resume and went offline seconds later. When the TV was switched off for the sleep, the power-on
   waits for IP Control to confirm powerOn (or 10 s of "on").

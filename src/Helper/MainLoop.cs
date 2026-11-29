@@ -150,6 +150,9 @@ static partial class Program
                 if (!graceLogged) { Log("input ignored, TV off for less than " + graceSeconds + " s"); graceLogged = true; }
                 return;
             }
+            // Just turned on (by the resume wake): a TV that is starting up sometimes does not answer
+            // for a few seconds, which must not look like "off" (29.11, 15:43).
+            if (tvTurnedOn.Within(30)) { offSince = DateTime.MinValue; return; }
             if (TvState() == TvOn) { offSince = DateTime.MinValue; return; }
 
             Log("input while the TV is off - turning it on");

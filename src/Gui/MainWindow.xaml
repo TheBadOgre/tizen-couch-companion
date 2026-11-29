@@ -363,6 +363,14 @@
             </CheckBox>
             <TextBlock x:Name="KeepOffHint" Style="{StaticResource Hint}" Margin="0,0,58,14"/>
 
+            <CheckBox x:Name="TvOnDelaySwitch" Style="{StaticResource Switch}" Margin="0,0,0,4">
+              <TextBlock x:Name="TvOnDelayText" TextWrapping="Wrap"/>
+            </CheckBox>
+            <DockPanel Margin="0,0,0,14">
+              <TextBox x:Name="TvOnDelayBox" DockPanel.Dock="Right" Width="64" HorizontalContentAlignment="Center" MaxLength="3"/>
+              <TextBlock x:Name="TvOnDelayHint" Style="{StaticResource Hint}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+            </DockPanel>
+
             <Border Height="1" Background="{StaticResource Line}" Margin="0,0,0,14"/>
             <CheckBox x:Name="PowerTestSwitch" Style="{StaticResource Switch}" Margin="0">
               <TextBlock x:Name="PowerTestText" TextWrapping="Wrap"/>

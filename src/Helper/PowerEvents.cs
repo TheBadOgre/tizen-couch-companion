@@ -145,9 +145,12 @@ static partial class Program
     // up (RESUMESUSPEND, or the first keyboard/mouse input as a fallback).
     static volatile bool pendingUserResume;
 
+    static readonly Stamp resumedAt = new Stamp();   // when the last resume was noticed
+
     // Once per resume: what was measured or opened before the sleep is stale.
     static void AfterResume()
     {
+        resumedAt.Set();
         DisarmIpControl();
         Quiet();
         resumed = true;
@@ -199,7 +202,10 @@ static partial class Program
         {
             string known = lastKnownState;
             bool stateKnown = tvStateAt.Within(6);
-            if (stateKnown && known != TvOn) { Log("PC going to sleep, TV already " + known + " - nothing to do"); DisarmIpControl(); return; }
+            // Only standby is a sure "off": a TV that is starting up sometimes does not answer for a few
+            // seconds, and "offline" then left it on (29.11, 15:43). An IP Control powerOff to a TV
+            // that really is off does nothing; KEY_POWER (a toggle) still needs a known "on".
+            if (stateKnown && known == TvStandby) { Log("PC going to sleep, TV already in standby - nothing to do"); DisarmIpControl(); return; }
 
             string input;
             string other = WhatElseTvShows(out input);

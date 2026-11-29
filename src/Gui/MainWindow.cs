@@ -78,7 +78,12 @@ sealed class MainWindow : Window
         Text("GraceText").Text = S.GraceSeconds;
         Text("KeepOffText").Text = S.KeepOff;
         Text("KeepOffHint").Text = S.KeepOffHint;
+        Text("TvOnDelayText").Text = S.TvOnDelay;
+        Text("TvOnDelayHint").Text = S.TvOnDelayHint;
         Text("PowerTestText").Text = S.PowerTest;
+        Get<CheckBox>("TvOnDelaySwitch").IsChecked = Backend.HasAmdGpu();   // until an installed config says otherwise
+        Get<TextBox>("TvOnDelayBox").Text = Backend.TvOnDelaySeconds.ToString();
+        Get<TextBox>("TvOnDelayBox").IsEnabled = Get<CheckBox>("TvOnDelaySwitch").IsChecked == true;
         Get<CheckBox>("KeepOnRestartSwitch").IsChecked = true;
         Get<CheckBox>("WakeOnInputSwitch").IsChecked = true;
         Get<TextBox>("GraceBox").Text = "15";
@@ -114,6 +119,10 @@ sealed class MainWindow : Window
         RoutedEventHandler graceEnabled = delegate { Get<TextBox>("GraceBox").IsEnabled = wake.IsChecked == true && !busy; };
         wake.Checked += graceEnabled;
         wake.Unchecked += graceEnabled;
+        CheckBox delay = Get<CheckBox>("TvOnDelaySwitch");
+        RoutedEventHandler delayEnabled = delegate { Get<TextBox>("TvOnDelayBox").IsEnabled = delay.IsChecked == true && !busy; };
+        delay.Checked += delayEnabled;
+        delay.Unchecked += delayEnabled;
     }
 
     // ------------------------------------------------------------------ state
@@ -132,6 +141,12 @@ sealed class MainWindow : Window
         Get<TextBox>("GraceBox").Text = c.GraceSeconds.ToString();
         Get<TextBox>("GraceBox").IsEnabled = c.WakeOnInput;
         Get<CheckBox>("KeepOffSwitch").IsChecked = c.KeepOff;
+        if (c.TvOnDelay.HasValue)
+        {
+            Get<CheckBox>("TvOnDelaySwitch").IsChecked = c.TvOnDelay.Value > 0;
+            if (c.TvOnDelay.Value > 0) Get<TextBox>("TvOnDelayBox").Text = c.TvOnDelay.Value.ToString();
+        }
+        Get<TextBox>("TvOnDelayBox").IsEnabled = Get<CheckBox>("TvOnDelaySwitch").IsChecked == true;
     }
 
     void RefreshStatus()
@@ -170,12 +185,13 @@ sealed class MainWindow : Window
     {
         busy = on;
         foreach (string name in new string[] { "InstallButton", "UninstallButton", "FindButton", "RefreshButton", "IpBox", "FoundBox",
-                                                "InputBox", "KeepOnRestartSwitch", "WakeOnInputSwitch", "GraceBox", "KeepOffSwitch", "PowerTestSwitch" })
+                                                "InputBox", "KeepOnRestartSwitch", "WakeOnInputSwitch", "GraceBox", "KeepOffSwitch", "TvOnDelaySwitch", "TvOnDelayBox", "PowerTestSwitch" })
             ((UIElement)ui.FindName(name)).IsEnabled = !on;
         if (!on)
         {
             Get<Button>("UninstallButton").IsEnabled = installed;
             Get<TextBox>("GraceBox").IsEnabled = Get<CheckBox>("WakeOnInputSwitch").IsChecked == true;
+            Get<TextBox>("TvOnDelayBox").IsEnabled = Get<CheckBox>("TvOnDelaySwitch").IsChecked == true;
             Get<Border>("Banner").Visibility = Visibility.Collapsed;
         }
         Get<ProgressBar>("Busy").Visibility = on ? Visibility.Visible : Visibility.Collapsed;
@@ -243,6 +259,16 @@ sealed class MainWindow : Window
         if (!ValidateIp()) { Get<TextBox>("IpBox").Focus(); return; }
         int grace;
         if (!TryGetGrace(out grace)) return;
+        int delay = 0;
+        if (Get<CheckBox>("TvOnDelaySwitch").IsChecked == true)
+        {
+            if (!int.TryParse(Get<TextBox>("TvOnDelayBox").Text.Trim(), out delay) || delay < 1 || delay > 120)
+            {
+                MessageBox.Show(this, S.ErrTvOnDelay, S.AppTitle, MessageBoxButton.OK, MessageBoxImage.Warning);
+                Get<TextBox>("TvOnDelayBox").Focus();
+                return;
+            }
+        }
         ComboBox input = Get<ComboBox>("InputBox");
         Backend.InstallOptions o = new Backend.InstallOptions();
         o.TvIp = Get<TextBox>("IpBox").Text.Trim();
@@ -251,6 +277,7 @@ sealed class MainWindow : Window
         o.WakeOnInput = Get<CheckBox>("WakeOnInputSwitch").IsChecked == true;
         o.KeepOff = Get<CheckBox>("KeepOffSwitch").IsChecked == true;
         o.PowerTest = Get<CheckBox>("PowerTestSwitch").IsChecked == true;
+        o.TvOnDelay = delay;
         o.GraceSeconds = grace;
 
         ClearOutput();

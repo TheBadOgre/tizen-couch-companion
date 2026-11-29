@@ -61,6 +61,7 @@ static partial class Program
     static volatile int graceSeconds = 15;        // wake on input: the TV must be off this long first
     static volatile bool wakeOnInput = true;
     static volatile bool keepOff = true;
+    static volatile int tvOnDelay;                // "tvOnDelayAfterResume": s after a resume before the TV is turned on
 
     static bool InputSwitching { get { return !string.IsNullOrEmpty(pcInput) && HasIpControl; } }
     static bool HasIpControl { get { return !string.IsNullOrEmpty(ipControlToken); } }
@@ -96,7 +97,7 @@ static partial class Program
             };
 
             if (!ReadConfig()) { Log("cannot read " + configPath + " (nor its .bak) - exiting, the logon task tries again in 5 min"); return 1; }
-            Log("started, TV " + tvIp + " (wake on input: " + wakeOnInput + ", keep off: " + keepOff + ", off on sleep: True)");
+            Log("started, TV " + tvIp + " (wake on input: " + wakeOnInput + ", keep off: " + keepOff + ", TV on " + tvOnDelay + " s after resume)");
             StartPowerListener();
             StartRemoteKeeper();
             StartTvProbe();
@@ -145,6 +146,7 @@ static partial class Program
         if (c.Grace.HasValue) graceSeconds = c.Grace.Value;
         if (c.WakeOnInput.HasValue) wakeOnInput = c.WakeOnInput.Value;
         if (c.KeepOff.HasValue) keepOff = c.KeepOff.Value;
+        tvOnDelay = c.TvOnDelay.HasValue ? c.TvOnDelay.Value : 0;
         pcInput = c.PcInput;
         ipControlToken = c.IpControlToken;
         if (c.Apps != null) extraAppIds = c.Apps;
@@ -166,7 +168,7 @@ static partial class Program
         public string Ip, Name, Token, PcInput, IpControlToken;
         public byte[] Mac;
         public string[] Apps;
-        public int? Grace;
+        public int? Grace, TvOnDelay;
         public bool? WakeOnInput, KeepOff;
     }
 
@@ -198,6 +200,9 @@ static partial class Program
         Match grace = Regex.Match(json, "\"wakeOnInputGraceSeconds\"\\s*:\\s*(\\d+)");
         int g;
         if (grace.Success && int.TryParse(grace.Groups[1].Value, out g)) c.Grace = Math.Min(g, 3600);
+        Match delay = Regex.Match(json, "\"tvOnDelayAfterResume\"\\s*:\\s*(\\d+)");
+        int dl;
+        if (delay.Success && int.TryParse(delay.Groups[1].Value, out dl)) c.TvOnDelay = Math.Min(dl, 120);
 
         // both go into IP Control requests: only plain values are taken
         string inp = JsonString(json, "pcInput");

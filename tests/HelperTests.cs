@@ -41,7 +41,7 @@ static partial class Program
 
             Console.WriteLine("config");
             string good = "{\r\n    \"name\":  \"Couch \\\"Companion\\\" \\u0026 PC\",\r\n    \"ip\":  \"192.0.2.10\",\r\n    \"mac\":  \"aa-bb-cc-00-11-22\",\r\n" +
-                          "    \"token\":  \"123\",\r\n    \"wakeOnInput\":  true,\r\n    \"wakeOnInputGraceSeconds\":  99999999999,\r\n    \"keepOffAfterRemote\":  false,\r\n" +
+                          "    \"token\":  \"123\",\r\n    \"wakeOnInput\":  true,\r\n    \"tvOnDelayAfterResume\":  20,\r\n    \"wakeOnInputGraceSeconds\":  99999999999,\r\n    \"keepOffAfterRemote\":  false,\r\n" +
                           "    \"pcInput\":  \"HDMI2\",\r\n    \"ipControlToken\":  \"abc123\",\r\n    \"tvApps\":  [ \"3201234\", \"bad id!\", \"3201234\" ]\r\n}";
             Config c = ParseConfig(Tmp(good));
             Check("parses", c != null, true);
@@ -49,6 +49,7 @@ static partial class Program
             Check("MAC with dashes", BitConverter.ToString(c.Mac), "AA-BB-CC-00-11-22");
             Check("huge grace does not throw", c.Grace.HasValue, false);
             Check("pcInput", c.PcInput, "HDMI2");
+            Check("tvOnDelayAfterResume", c.TvOnDelay, 20);
             Check("tvApps: invalid and duplicate dropped", string.Join(",", c.Apps), "3201234");
             Check("cut off file rejected", ParseConfig(Tmp(good.Substring(0, good.Length / 2))) == null, true);
             Check("empty file rejected", ParseConfig(Tmp("")) == null, true);

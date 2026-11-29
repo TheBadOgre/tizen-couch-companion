@@ -45,6 +45,19 @@ static partial class Program
         try
         {
             ssl = ConnectTls(IpControlPort, connectMs, receiveMs, out tcp);
+            if (ssl == null && Armed)
+            {
+                // Some firmware accepts one IP Control connection at a time (QE55Q80C, 29.11): while the
+                // armed one is open every other handshake is refused. Give it up and try once more.
+                DisarmIpControl();
+                ssl = ConnectTls(IpControlPort, connectMs, receiveMs, out tcp);
+                if (ssl != null && !oneIpConnection)
+                {
+                    // from now on no connection is kept armed; the sleep handler opens a new one
+                    oneIpConnection = true;
+                    Log("TV accepts one IP Control connection at a time - not keeping one ready for sleep");
+                }
+            }
             if (ssl == null) return null;
             if (abortIf != null && abortIf()) return null;
             ssl.Write(request, 0, request.Length);
@@ -104,10 +117,12 @@ static partial class Program
     static SslStream armedSsl;
     static DateTime armedAt;
 
+    static volatile bool oneIpConnection;   // the TV refuses a second connection while one is open
+
     // Called by the TV probe every 3 s.
     static void KeepIpControlArmed(string tvState)
     {
-        if (!HasIpControl) return;
+        if (!HasIpControl || oneIpConnection) return;
         if (tvState != TvOn) { DisarmIpControl(); return; }
         bool needArm;
         lock (armedLock)
@@ -129,6 +144,8 @@ static partial class Program
             armedTcp = tcp; armedSsl = ssl; armedAt = Clock.Now;
         }
     }
+
+    static bool Armed { get { lock (armedLock) return armedSsl != null; } }
 
     static void DisarmIpControl()
     {

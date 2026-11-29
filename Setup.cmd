@@ -13,6 +13,14 @@ if not exist "%NET%\csc.exe" (
     exit /b 1
 )
 if not exist "%ROOT%build" mkdir "%ROOT%build"
+:: an open setup window locks its exe, and the build would fail
+tasklist /fi "imagename eq Couch Companion Setup.exe" 2>nul | find /i "Couch Companion Setup.exe" >nul
+if not errorlevel 1 (
+    echo Couch Companion Setup is already open - close that window first.
+    echo Couch Companion Setup jest juz otwarty - najpierw zamknij to okno.
+    pause
+    exit /b 1
+)
 "%NET%\csc.exe" /nologo /target:winexe /optimize+ /codepage:65001 ^
     /win32manifest:"%ROOT%src\Gui\app.manifest" ^
     /reference:"%NET%\WPF\PresentationFramework.dll" /reference:"%NET%\WPF\PresentationCore.dll" ^

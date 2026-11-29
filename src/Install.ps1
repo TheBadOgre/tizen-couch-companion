@@ -21,6 +21,9 @@ param(
     [ValidateSet('Keep', 'TurnOff', '')][string]$OnRestart = '',
     [ValidateSet('Yes', 'No', '')][string]$WakeOnInput = '',
     [ValidateSet('Yes', 'No', '')][string]$KeepOff = '',
+    # Seconds after a resume before the TV is turned on (graphics cards whose HDMI output stays black
+    # when the TV comes on right away). -1 = keep the current setting.
+    [ValidateRange(-1, 120)][int]$TvOnDelay = -1,
     [string]$PcInput,     # TV input the PC is on, e.g. HDMI1 ("-" = never switch)
     [int]$WakeGraceSeconds = 0,   # wake on input: TV must be off this long first (0 = keep / 15)
     [switch]$SkipPowerTest,
@@ -132,6 +135,7 @@ $cfg = [pscustomobject]@{
     wakeOnInput   = $false
     wakeOnInputGraceSeconds = $(if ($WakeGraceSeconds -gt 0) { $WakeGraceSeconds } elseif ($old) { $old.wakeOnInputGraceSeconds } else { 15 })
     keepOffAfterRemote = $false
+    tvOnDelayAfterResume = $(if ($TvOnDelay -ge 0) { $TvOnDelay } elseif ($old) { [int]$old.tvOnDelayAfterResume } else { 0 })
     pcInput       = $(if ($old) { [string]$old.pcInput } else { '' })
     ipControlToken = $(if ($old) { [string]$old.ipControlToken } else { '' })   # the TV keeps one; re-pairing invalidates it
     tvApps        = $(if ($old) { @($old.tvApps) } else { @() })   # apps added by hand (README: TV apps)

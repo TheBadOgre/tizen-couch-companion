@@ -73,7 +73,7 @@ function Get-TvConfig([string]$Path) {
     }
     # tvApps: extra TV app ids that count as "not the PC" (besides the built-in list)
     if (-not ($c.PSObject.Properties.Name -contains 'tvApps')) { $c | Add-Member -NotePropertyName tvApps -NotePropertyValue @() }
-    $defaults = @{ keepOnRestart = $true; wakeOnInput = $false; wakeOnInputGraceSeconds = 15; keepOffAfterRemote = $false }
+    $defaults = @{ keepOnRestart = $true; wakeOnInput = $false; wakeOnInputGraceSeconds = 15; keepOffAfterRemote = $false; tvOnDelayAfterResume = 0 }
     foreach ($k in $defaults.Keys) {
         if (-not ($c.PSObject.Properties.Name -contains $k)) { $c | Add-Member -NotePropertyName $k -NotePropertyValue $defaults[$k] }
     }
@@ -91,6 +91,7 @@ function Save-TvConfig($Config) {
         wakeOnInput   = [bool]$Config.wakeOnInput
         wakeOnInputGraceSeconds = [int]$Config.wakeOnInputGraceSeconds
         keepOffAfterRemote = [bool]$Config.keepOffAfterRemote
+        tvOnDelayAfterResume = [int]$Config.tvOnDelayAfterResume
         pcInput       = [string]$Config.pcInput
         ipControlToken = [string]$Config.ipControlToken
         tvApps        = @($Config.tvApps | Where-Object { $_ } | ForEach-Object { [string]$_ })
