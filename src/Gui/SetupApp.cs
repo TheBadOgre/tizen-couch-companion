@@ -11,7 +11,7 @@ using System.Windows.Threading;
 
 static class Program
 {
-    public const string Version = "2.0.0";
+    public const string Version = "2.1.0";
 
     [STAThread]
     static int Main(string[] args)

@@ -58,7 +58,7 @@ without the TV. Sleep/resume and power on/off need a real TV. Never commit binar
 
 ## Release
 
-1. New section in `CHANGELOG.md`.
+1. New section in `CHANGELOG.md`; version in `src/Gui/SetupApp.cs` (`Version`) and `src/Gui/app.manifest`.
 2. Build the setup app; zip `build\CouchCompanion-<version>.zip` with `CouchCompanion-<version>\`
    containing `Couch Companion Setup.exe`, `src\`, both READMEs, `LICENSE`, `CHANGELOG.md` (the exe
    finds `src\` next to itself).

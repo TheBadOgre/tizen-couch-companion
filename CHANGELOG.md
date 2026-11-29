@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 - 2026-11-29
 
 - Sleep: the TV-off request waits for the TV's answer and is resent on a new connection if none
   comes (a request on a connection the TV had closed was lost). KEY_POWER only if no IP Control
