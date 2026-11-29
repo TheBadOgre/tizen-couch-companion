@@ -42,13 +42,12 @@ static partial class Program
         uint lastInput = LastInputTick();
         uint inputWhenOff;                       // input tick when the TV went off
         bool keptOff;                            // already switched it off again in this cycle
-        long prevSleepClock = SleepClockMs();
 
         bool TvIsOff { get { return offSince != DateTime.MinValue; } }
 
         public void Tick()
         {
-            DateTime now = DateTime.UtcNow;
+            DateTime now = Clock.Now;
 
             DetectMissedResume();
             if (resumed)
@@ -76,18 +75,15 @@ static partial class Program
             if (wakeOnInput) WakeOnInput(now);
         }
 
-        // Fallback in case the resume broadcast is missed: the sleep clock moved, so the PC really
-        // was asleep (a wall-clock jump or a stalled process does not move it). Whether a person is
-        // there comes from RESUMESUSPEND or from input.
+        // In case the resume broadcasts are missed, or come late: the sleep clock moved, so the PC
+        // really was asleep (a wall-clock jump or a stalled process does not move it). Whether a
+        // person is there comes from RESUMESUSPEND or from input.
         void DetectMissedResume()
         {
-            long sleepClock = SleepClockMs();
-            long sleptMs = sleepClock - prevSleepClock;
-            prevSleepClock = sleepClock;
-            if (sleptMs <= 3000) return;
-
+            long sleptMs = CheckSleepClock();
+            if (sleptMs == 0) return;
             Log("PC was asleep for " + (sleptMs / 1000) + " s");
-            MarkResumed();
+            AfterResume();
             if (!ResumeWakeRecently()) pendingUserResume = true;
         }
 
@@ -115,7 +111,7 @@ static partial class Program
                 {
                     Log("TV came back on by itself " + (int)(now - offSince).TotalSeconds + " s after going off - switching it off over the network");
                     keptOff = true;
-                    Log(PowerOff() ? "TV off (network standby, it should stay off now)" : "could not switch the TV off");
+                    Log(PowerOff(PowerEpoch) ? "TV off (network standby, it should stay off now)" : "could not switch the TV off");
                     state = TvState();
                 }
                 else
@@ -134,7 +130,7 @@ static partial class Program
             lastState = state;
             SetTvState(state);
             bool recentlyOff = TvIsOff && (now - offSince).TotalSeconds < SelfWakeWindowSeconds;
-            nextPoll = DateTime.UtcNow.AddSeconds(recentlyOff && keepOff && !keptOff ? FastPollSeconds : PollSeconds);
+            nextPoll = Clock.Now.AddSeconds(recentlyOff && keepOff && !keptOff ? FastPollSeconds : PollSeconds);
         }
 
         bool IsSelfWake(DateTime now)
@@ -156,35 +152,44 @@ static partial class Program
             }
             if (TvState() == TvOn) { offSince = DateTime.MinValue; return; }
 
-            Log("input while the TV is off - sending Wake-on-LAN");
-            DateTime started = DateTime.UtcNow;
-            int bursts;
-            bool woke = WakeTv(out bursts);
-            string took = ((int)(DateTime.UtcNow - started).TotalSeconds) + " s, " + bursts + " packet bursts";
+            Log("input while the TV is off - turning it on");
+            int epoch = PowerEpoch;
+            TurnOnRace race = new TurnOnRace("wake on input", epoch);
+            bool woke = race.Run(WakeTimeoutSeconds);
+            string took = ((int)(Clock.Now - race.Started).TotalSeconds) + " s, " + race.WolBursts + " packet bursts";
+            if (race.Cancelled)
+            {
+                // the PC went to sleep meanwhile: not a failed wake, no pause
+                Log("wake on input: stopped - the PC went to sleep");
+                return;
+            }
             if (woke)
             {
                 Log("TV on after " + took);
                 lastState = TvOn; offSince = DateTime.MinValue; graceLogged = false; keptOff = false;
-                EnsurePcInput("wake on input", started);
+                EnsurePcInput("wake on input", race.Started, false, epoch);
             }
             else
             {
                 Log("TV did not turn on after " + took + ", pausing " + RetryPauseMinutes + " min");
-                pausedUntil = DateTime.UtcNow.AddMinutes(RetryPauseMinutes);
+                pausedUntil = Clock.Now.AddMinutes(RetryPauseMinutes);
             }
-            nextPoll = DateTime.UtcNow.AddSeconds(PollSeconds);
+            nextPoll = Clock.Now.AddSeconds(PollSeconds);
             lastInput = LastInputTick();
         }
     }
 
     // CouchCompanion.ps1 / the installer touch last-wake.txt whenever they turn the TV on on purpose
     // (boot, logon, resume, power test), so that is not mistaken for the TV waking up by itself.
+    // Compared with the file's time, so this one uses the wall clock.
     static bool DeliberateWakeRecently()
     {
         try
         {
             string marker = Path.Combine(Path.GetDirectoryName(configPath), "last-wake.txt");
-            return File.Exists(marker) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(marker)).TotalSeconds < DeliberateWakeSeconds;
+            if (!File.Exists(marker)) return false;
+            double age = (DateTime.UtcNow - File.GetLastWriteTimeUtc(marker)).TotalSeconds;
+            return age > -DeliberateWakeSeconds && age < DeliberateWakeSeconds;   // a clock set back does not make it "recent" forever
         }
         catch { return false; }
     }
@@ -209,15 +214,12 @@ static partial class Program
     // QueryUnbiasedInterruptTime does not. Their difference cannot be fooled by wall-clock changes
     // (time sync, DST) or by the process being stalled, unlike DateTime gaps.
     [DllImport("kernel32.dll")]
-    static extern ulong GetTickCount64();
-
-    [DllImport("kernel32.dll")]
     static extern bool QueryUnbiasedInterruptTime(out ulong unbiasedTime100ns);
 
     static long SleepClockMs()
     {
         ulong unbiased;
         if (!QueryUnbiasedInterruptTime(out unbiased)) return 0;
-        return (long)GetTickCount64() - (long)(unbiased / 10000);   // grows only while asleep
+        return Clock.TickMs - (long)(unbiased / 10000);   // grows only while asleep
     }
 }

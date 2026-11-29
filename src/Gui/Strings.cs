@@ -104,4 +104,5 @@ static class S
     public static string ErrSources { get { return T("Program files not found (src folder). Run Setup.cmd from the Couch Companion folder.", "Nie znaleziono plików programu (folder src). Uruchom Setup.cmd z folderu Couch Companion."); } }
     public static string NotAdmin { get { return T("This program needs administrator rights.", "Ten program wymaga uprawnień administratora."); } }
     public static string Error { get { return T("Error", "Błąd"); } }
+    public static string Unexpected { get { return T("Unexpected error. Details are in setup-app.log (Show details > Open log folders).", "Nieoczekiwany błąd. Szczegóły są w setup-app.log (Pokaż szczegóły > Otwórz foldery logów)."); } }
 }

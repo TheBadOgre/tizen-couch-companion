@@ -27,7 +27,9 @@ Write-Host (T '   OK  shutdown script removed' '   OK  script de desligamento re
 
 if (-not $KeepFiles -and (Test-Path -LiteralPath $script:InstallDir)) {
     Set-Location $env:SystemRoot      # in case we are running from inside the folder
-    Remove-Item -LiteralPath $script:InstallDir -Recurse -Force
+    # a helper restarted by its task just before it was removed can still hold its exe for a moment
+    try { Remove-Item -LiteralPath $script:InstallDir -Recurse -Force -ErrorAction Stop }
+    catch { Stop-Watcher; Start-Sleep -Seconds 2; Remove-Item -LiteralPath $script:InstallDir -Recurse -Force }
     Write-Host ((T '   OK  {0} deleted' '   OK  {0} apagada') -f $script:InstallDir) -ForegroundColor Green
 }
 

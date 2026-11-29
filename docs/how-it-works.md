@@ -1,62 +1,80 @@
 # How it works
 
-Notes for anyone who wants to understand, port or extend Couch Companion.
+Findings behind the code. Part one: Couch Companion, measured on a **QE55Q80C (2023, Tizen 7.0)**
+over a cable. Part two: the original SamsungTV-Companion notes (QN55Q70T, 2020, Tizen 5.5; old file
+and task names).
 
-The first part covers what Couch Companion added, found on a **QE55Q80C (2023)** over a cable. The
-second part is the original SamsungTV-Companion notes by leovicyto, found on a **QN55Q70T (2020,
-Tizen 5.5)**; file and task names there are the old ones.
+## Couch Companion (QE55Q80C)
 
-## Couch Companion additions (QE55Q80C, 2023)
+### TV interfaces
+- **Wake-on-LAN:** only UDP 40000; ports 9 and 7 are ignored.
+- **`KEY_POWER`** wakes it from network standby in ~1 s, except in the first ~1-2 min after it was
+  switched off (keys and magic packets are then ignored). It toggles.
+- **IP Control** (HTTPS JSON-RPC, port 1516, *IP Remote* on): `powerControl` powerOn/powerOff is
+  explicit (repeats are harmless), ~1.5 s from network standby. First choice for power.
+  - Pairing: `createAccessToken` shows a prompt and returns `result.AccessToken`; every call carries
+    `params.AccessToken`. The TV keeps **one** token: pairing again invalidates the old one.
+  - Headers and body in **one write**, and **no** `Connection: close`, otherwise `-32700 Parse error`
+    (also the answer to a missing or rejected token).
+  - `inputSourceControl` reads/sets the input (`{"inputSource":"HDMI1"}`). `KEY_HDMI1..4` are
+    ignored; `KEY_HDMI` only cycles.
+  - One request per connection; an idle TLS connection stays open ≥ 60 s, so it can be opened in
+    advance.
+- **Apps:** with an app on screen, `inputSource` still reports the last HDMI input. The TV cannot
+  list the foreground app; `GET :8001/api/v2/applications/<id>` tells whether one app is `visible`.
+- **Do not ask many things at once.** Querying 7-13 apps in parallel right after power-on got answers
+  for 1-3 of them, and once the TV stopped answering anything for ~25 s. Apps are queried one at a
+  time (last seen first); only a 404 removes an app from the list.
+- Windows cannot see which input the TV shows (no display, PnP or audio change), hence IP Control.
 
-### Waking the TV
-- **Wake-on-LAN only on UDP 40000.** Packets on the classic ports 9 and 7 were ignored.
-- **`KEY_POWER` wakes it from network standby** (unlike the 2020 model), within ~1 s - except in the
-  first ~1-2 min after it was switched off, when it ignores both keys and magic packets.
-- **IP Control `powerControl` / `powerOn`** works from network standby in ~1.5 s and is explicit, so
-  repeating it is harmless. It is the first choice; `KEY_POWER` is only sent if IP Control did not
-  answer (a toggle arriving while the TV is starting from "powerOn" switches it straight back off).
+### Power on after a resume
+- Timing (10 resumes): the PC's network needs ~2-3.5 s (Windows reports "connected" 4.2-5.0 s after
+  the resume), then powerOn to `PowerState: on` takes ~1.5-5 s. After a sleep longer than the DHCP
+  lease (12 h on the tested router) the PC needs ~7 s more for an address.
+- So Wake-on-LAN (every 300 ms), powerOn (a new connection every 400 ms, ≤ 2 in flight) and the
+  state poll (250 ms) run in parallel. `KEY_POWER` only if IP Control never answered: a toggle
+  landing while the TV starts from powerOn switches it straight back off.
+- **"on" right after a powerOff is not "on":** after sleeps of 10-51 s the TV answered `on` at the
+  resume and went offline seconds later. When the TV was switched off for the sleep, the power-on
+  waits for IP Control to confirm powerOn (or 10 s of "on").
 
-### IP Control (HTTPS JSON-RPC, port 1516, "IP Remote" on the TV)
-- Pairing: `{"jsonrpc":"2.0","id":"1","method":"createAccessToken"}` shows a prompt on the TV and
-  returns `result.AccessToken`. Every other call carries `params.AccessToken`.
-- **Headers and body in one write, and no `Connection: close` header** - otherwise the TV answers
-  `{"code": -32700, "message": "Parse error"}` to a valid request. The same "Parse error" is the
-  answer to a missing or rejected token. The TV keeps **one** token: pairing again invalidates it.
-- `inputSourceControl` reads (`{"inputSource":"HDMI1"}`) and sets the input; `getTVStates` reads it
-  too. `KEY_HDMI1..4` over the remote channel are ignored on this model, and `KEY_HDMI` only cycles.
-- One request per connection, but an idle TLS connection is kept open for at least 60 s - so a
-  connection can be opened in advance and only the request written when needed.
-- **While an app (YouTube, Netflix...) is on screen, `inputSource` still reports the last HDMI
-  input.** The TV cannot list the foreground app, but `GET :8001/api/v2/applications/<id>` tells
-  whether one app is `visible`; known app ids are checked. Setting the input explicitly leaves the app.
+### Power off when the PC sleeps
+- `PBT_APMSUSPEND` arrives on a hidden top-level window (message-only windows get no broadcasts).
+  After a sleep from Steam Windows suspends ~1 s later, and a request still in flight completes after
+  the resume (a late `KEY_POWER` once switched the TV off right after a wake).
+- So state, input and visible app are measured every 3 s, an IP Control connection is kept open
+  (renewed every 30 s), and the handler only writes powerOff on it. Deadline 1.5 s; nothing is sent
+  once a resume began.
+- A write on a connection the TV has closed still "succeeds" locally. So the connection is checked
+  first, the handler waits ≤ 0.5 s for the answer, and without one resends powerOff on a new
+  connection. Never `KEY_POWER` after an IP Control request went out: it may still land.
+- Fallback: a kept-open remote WebSocket. On .NET Framework a timed-out `SslStream` read desyncs the
+  stream, so frames are read without a timeout and a heartbeat closes a dead connection.
 
-### TV off when the PC sleeps
-- The helper gets `WM_POWERBROADCAST / PBT_APMSUSPEND` (a hidden top-level window: message-only windows
-  do not receive broadcasts). After a sleep from Steam (`SetSuspendState`) Windows suspends ~1 s later.
-- Opening a connection then is a race, and a request still in flight finishes **after the resume** -
-  a late `KEY_POWER` once switched the TV off right after a wake. So: state, input and visible app are
-  measured every 3 s beforehand, an IP Control connection is kept armed (renewed every 30 s), and the
-  handler only writes "powerOff" on it; nothing is sent after a 1.5 s deadline or once a resume began.
-- Remote-channel fallback: one WebSocket kept open with a heartbeat. On .NET Framework a timed-out
-  `SslStream` read loses data (the stream goes out of sync), so frames are read without a timeout and a
-  separate heartbeat closes a dead connection.
+### Sleep and resume in the helper
+- `PBT_APMRESUMEAUTOMATIC` comes with every resume (also timers, "ACPI Wake Alarm");
+  `PBT_APMRESUMESUSPEND` only when a person woke the PC. The TV is turned on only then, or at the
+  first keyboard/mouse input after an automatic resume.
+- Missed broadcasts: the sleep clock (`GetTickCount64` counts sleep, `QueryUnbiasedInterruptTime`
+  does not). One resume can show up three times (two broadcasts, the sleep clock); only the first
+  counts.
+- **Power epoch:** +1 at every sleep and resume; long operations stop when it changes. Without it a
+  power-on running at sleep kept sending powerOn right after the powerOff, and one frozen during a
+  sleep ended after the resume as "did not turn on within 60 s" while blocking the new power-on.
+- Windows moves the wall clock by the sleep length a moment after every resume (Kernel-General 1),
+  so timeouts use `GetTickCount64`.
+- While the PC sleeps the TV reads "offline"; keep-off mode must not take its "return" after the
+  resume for a self-wake.
 
-### Resume
-- `PBT_APMRESUMEAUTOMATIC` comes with every resume, including timer wake-ups (Windows Update, "ACPI Wake
-  Alarm"); `PBT_APMRESUMESUSPEND` only when a person woke the PC. The TV is only turned on for the
-  latter (or at the first keyboard/mouse input after an automatic resume).
-- While the PC sleeps its own network is down, so the TV reads "offline"; keep-off mode must not take
-  the TV "coming back" after the resume for a self-wake.
-- Missed broadcasts are caught with a sleep clock: `GetTickCount64` counts sleep,
-  `QueryUnbiasedInterruptTime` does not - their difference grows only while the PC sleeps.
+### Input switching
+- A TV that was already on is switched at once. The TV needs ~1.5-2 s to leave an app: a switch is
+  resent only 2.5 s after the last one, checked every 0.4 s, for up to 45 s.
+- Once the PC's input has been seen after a switch, another input means someone used the remote:
+  it is left alone. An app opened on top keeps reporting HDMI1, so it does not count.
 
-### Windows cannot tell which input the TV shows
-Switching the TV to another input changes nothing Windows can see (display stays active, no PnP or
-audio endpoint change), hence IP Control.
-
-### Uninstall from the setup app
-`gpupdate /force` can ask "OK to restart? (Y/N)"; without a console it waits forever. It now gets "N"
-on its input and `/wait:60`, and the app closes the scripts' standard input.
+### Setup
+- `gpupdate /force` can ask "OK to restart? (Y/N)" and wait forever without a console: it gets "N"
+  on its input and `/wait:60`.
 
 ---
 

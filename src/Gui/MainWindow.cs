@@ -23,7 +23,6 @@ sealed class MainWindow : Window
 
     readonly FrameworkElement ui;
     readonly DetailsWindow details = new DetailsWindow();
-    readonly string sessionLog = System.IO.Path.Combine(Backend.HelperLogDir, "setup-app.log");
     volatile bool busy;
     bool installed;
 
@@ -156,7 +155,7 @@ sealed class MainWindow : Window
                 Get<Border>("InstalledPill").Background = installed ? Hex("#DCFCE7") : Hex("#F3F4F6");
                 Get<Button>("InstallButton").Content = installed ? S.Update : S.Install;
                 Get<Button>("UninstallButton").IsEnabled = installed && !busy;
-                Get<Button>("RefreshButton").IsEnabled = true;
+                Get<Button>("RefreshButton").IsEnabled = !busy;   // a refresh that ends during an install leaves it disabled
             });
         });
     }
@@ -335,15 +334,7 @@ sealed class MainWindow : Window
     void AppendLine(string line) { details.Append(line); }
 
     void ClearOutput() { details.Clear(); }
-    void SessionLog(string line)
-    {
-        try
-        {
-            Directory.CreateDirectory(Backend.HelperLogDir);
-            lock (sessionLog) File.AppendAllText(sessionLog, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + line + Environment.NewLine);
-        }
-        catch { }
-    }
+    void SessionLog(string line) { Backend.LogLine(line); }
 
     // ------------------------------------------------------------------ threading
 

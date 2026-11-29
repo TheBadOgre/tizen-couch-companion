@@ -11,8 +11,8 @@ using System;
 using System.IO;
 using System.Net.Security;
 using System.Net.Sockets;
-using System.Security.Authentication;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 static partial class Program
@@ -20,6 +20,8 @@ static partial class Program
     const int RemotePort = 8002;
     const int HeartbeatSeconds = 5;      // we ping; the TV also pings us about every 6 s
     const int KeptChannelDeadSeconds = 20;
+    const int MaxFrameBytes = 1048576;
+    const int MaxHeaderBytes = 16384;
 
     // ------------------------------------------------------------------ one-off key press
 
@@ -51,8 +53,7 @@ static partial class Program
         catch { return false; }
         finally
         {
-            try { ssl.Close(); } catch { }
-            tcp.Close();
+            Close(ssl, tcp);
             Trim();
         }
     }
@@ -62,18 +63,15 @@ static partial class Program
     {
         tcpOut = null;
         sslOut = null;
-        TcpClient tcp = new TcpClient();
+        TcpClient tcp;
+        SslStream ssl = ConnectTls(RemotePort, 3000, 5000, out tcp);
+        if (ssl == null) return false;
+        bool ok = false;
         try
         {
-            IAsyncResult ar = tcp.BeginConnect(tvIp, RemotePort, null, null);
-            if (!ar.AsyncWaitHandle.WaitOne(3000) || !tcp.Connected) return false;
-            tcp.EndConnect(ar);
-            tcp.ReceiveTimeout = 5000;
-            SslStream ssl = new SslStream(tcp.GetStream(), false, AcceptAnyCertificate);
-            ssl.AuthenticateAsClient(tvIp, null, SslProtocols.Tls12, false);
-
             string path = "/api/v2/channels/samsung.remote.control?name=" + Convert.ToBase64String(Encoding.UTF8.GetBytes(clientName));
-            if (token.Length > 0) path += "&token=" + token;
+            string tok = token;
+            if (tok.Length > 0) path += "&token=" + tok;
             string req = "GET " + path + " HTTP/1.1\r\nHost: " + tvIp + ":" + RemotePort + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
                          "Sec-WebSocket-Key: " + Convert.ToBase64String(Guid.NewGuid().ToByteArray()) + "\r\nSec-WebSocket-Version: 13\r\n\r\n";
             byte[] b = Encoding.ASCII.GetBytes(req);
@@ -81,31 +79,36 @@ static partial class Program
 
             // HTTP headers byte by byte, so the first WebSocket frame is not swallowed
             StringBuilder hdr = new StringBuilder();
-            while (!hdr.ToString().EndsWith("\r\n\r\n"))
+            while (!EndsWithBlankLine(hdr))
             {
                 int c = ssl.ReadByte();
-                if (c < 0) return false;
+                if (c < 0 || hdr.Length >= MaxHeaderBytes) return false;
                 hdr.Append((char)c);
             }
-            if (!hdr.ToString().StartsWith("HTTP/1.1 101")) return false;
+            if (!Regex.IsMatch(hdr.ToString(), "^HTTP/1\\.[01] 101")) return false;
 
             for (int i = 0; i < 5; i++)
             {
                 int op;
                 byte[] data = ReadFrame(ssl, out op);
-                if (data == null) return false;
+                if (data == null || op == 8) return false;
                 string msg = Encoding.UTF8.GetString(data);
                 if (msg.Contains("ms.channel.unauthorized")) { Log("TV refused the connection (pairing token?)"); return false; }
-                if (msg.Contains("ms.channel.connect")) break;
-                if (i == 4) return false;
+                if (msg.Contains("ms.channel.connect")) { ok = true; break; }
             }
-
+            if (!ok) return false;
             tcpOut = tcp;
             sslOut = ssl;
             return true;
         }
         catch { return false; }
-        finally { if (tcpOut == null) tcp.Close(); }
+        finally { if (!ok) Close(ssl, tcp); }
+    }
+
+    static bool EndsWithBlankLine(StringBuilder sb)
+    {
+        int n = sb.Length;
+        return n >= 4 && sb[n - 4] == '\r' && sb[n - 3] == '\n' && sb[n - 2] == '\r' && sb[n - 1] == '\n';
     }
 
     // ------------------------------------------------------------------ kept channel
@@ -124,22 +127,20 @@ static partial class Program
     // "succeed" locally.
     static bool KeepIsFresh() { return keepLastFrame.Within(KeptChannelDeadSeconds); }
 
-    // For the sleep handler: writes the key at once on a live kept channel. False if there is none.
+    // For the sleep handler: writes the key at once on a live kept channel. False if there is none,
+    // or if the heartbeat is busy writing on it (the handler cannot wait).
     static bool SendKeyOnKeptChannel(string key)
     {
-        lock (keepLock)
+        if (!Monitor.TryEnter(keepLock, 200)) return false;
+        try
         {
             if (keepSsl == null || !KeepIsFresh()) return false;
             try { WriteFrame(keepSsl, KeyCommand(key), 1); return true; } catch { return false; }
         }
+        finally { Monitor.Exit(keepLock); }
     }
 
-    static void StartRemoteKeeper()
-    {
-        Thread t = new Thread(KeepRemote);
-        t.IsBackground = true;
-        t.Start();
-    }
+    static void StartRemoteKeeper() { StartThread("remote keeper", KeepRemote); }
 
     // Opens the kept channel whenever the TV is on, and reads (and answers) its frames.
     static void KeepRemote()
@@ -153,13 +154,13 @@ static partial class Program
                 lock (keepLock) ssl = keepSsl;
                 if (ssl == null)
                 {
-                    if (DateTime.UtcNow < nextTry) { Thread.Sleep(250); continue; }
+                    if (Clock.Now < nextTry) { Thread.Sleep(250); continue; }
                     nextTry = TryOpenKeptChannel();
                     continue;
                 }
                 ReadKeptChannelFrame(ssl);
             }
-            catch (Exception e) { DropKeep("error: " + e.Message); nextTry = DateTime.UtcNow.AddSeconds(2); }
+            catch (Exception e) { DropKeep("error: " + e.Message); nextTry = Clock.Now.AddSeconds(2); Thread.Sleep(250); }
         }
     }
 
@@ -170,19 +171,25 @@ static partial class Program
         // really on: in standby it accepts the socket but never answers.
         string st = TvState();
         SetTvState(st);
-        if (st != TvOn) return DateTime.UtcNow.AddSeconds(2);
+        if (st != TvOn) return Clock.Now.AddSeconds(2);
 
+        int epoch = PowerEpoch;
         TcpClient t;
         SslStream s;
-        DateTime c0 = DateTime.UtcNow;
+        DateTime c0 = Clock.Now;
         DateTime next = DateTime.MinValue;
         if (OpenRemote(out t, out s))
         {
+            if (PowerEpoch != epoch)
+            {
+                // opened across a sleep or resume: dead after it
+                Close(s, t);
+                return Clock.Now.AddSeconds(1);
+            }
             t.ReceiveTimeout = 0;   // infinite: see the header comment
             keepLastFrame.Set();
-            lock (keepLock) { keepTcp = t; keepSsl = s; keepOpenedAt = DateTime.UtcNow; }
-            lastPingSent = DateTime.UtcNow;
-            Log("remote connection open, ready for sleep (" + (int)(DateTime.UtcNow - c0).TotalMilliseconds + " ms" +
+            lock (keepLock) { keepTcp = t; keepSsl = s; keepOpenedAt = Clock.Now; lastPingSent = Clock.Now; }
+            Log("remote connection open, ready for sleep (" + (int)(Clock.Now - c0).TotalMilliseconds + " ms" +
                 (keepAttempts > 0 ? ", after " + (keepAttempts + 1) + " attempts)" : ")"));
             keepAttempts = 0;
         }
@@ -192,7 +199,7 @@ static partial class Program
             // put to sleep again soon (e.g. from Steam), so retry quickly.
             keepAttempts++;
             if (keepAttempts == 1 || keepAttempts % 12 == 0) Log("remote connection not ready yet (attempt " + keepAttempts + ")");
-            next = DateTime.UtcNow.AddSeconds(3);
+            next = Clock.Now.AddSeconds(3);
         }
         Trim();
         return next;
@@ -210,11 +217,11 @@ static partial class Program
             if (stillOurs) DropKeep("read error: " + e.Message);
             return;
         }
-        if (data == null) { DropKeep("closed by the TV"); return; }
-        if (op == 8) { DropKeep("TV sent close (TV turning off?)"); return; }
+        if (data == null) { DropKeepIf(ssl, "closed by the TV"); return; }
+        if (op == 8) { DropKeepIf(ssl, "TV sent close (TV turning off?)"); return; }
         keepLastFrame.Set();
         if (op == 9) { lock (keepLock) { if (keepSsl == ssl) WriteFrame(ssl, data, 10); } }   // answer the TV's ping
-        else if (op > 2 && op != 10) DropKeep("unexpected frame type " + op + " (stream out of sync)");
+        else if (op > 2 && op != 10) DropKeepIf(ssl, "unexpected frame type " + op + " (stream out of sync)");
         // 0/1/2 = data (events from the TV), 10 = pong: nothing to do
     }
 
@@ -225,9 +232,9 @@ static partial class Program
         {
             if (keepSsl == null) return;
             if (!KeepIsFresh()) { DropKeep("no answer from the TV for " + KeptChannelDeadSeconds + " s"); return; }
-            if ((DateTime.UtcNow - lastPingSent).TotalSeconds >= HeartbeatSeconds)
+            if ((Clock.Now - lastPingSent).TotalSeconds >= HeartbeatSeconds)
             {
-                lastPingSent = DateTime.UtcNow;
+                lastPingSent = Clock.Now;
                 WriteFrame(keepSsl, new byte[] { 0x6B }, 9);
             }
         }
@@ -238,28 +245,38 @@ static partial class Program
         lock (keepLock)
         {
             if (keepSsl != null)
-                Log("remote connection dropped after " + (int)(DateTime.UtcNow - keepOpenedAt).TotalSeconds + " s: " + reason);
-            try { if (keepSsl != null) keepSsl.Close(); } catch { }
-            try { if (keepTcp != null) keepTcp.Close(); } catch { }
+                Log("remote connection dropped after " + (int)(Clock.Now - keepOpenedAt).TotalSeconds + " s: " + reason);
+            Close(keepSsl, keepTcp);
             keepSsl = null;
             keepTcp = null;
         }
     }
 
+    // Only if it is still that connection (another thread may have replaced it meanwhile).
+    static void DropKeepIf(SslStream ssl, string reason)
+    {
+        lock (keepLock) { if (keepSsl == ssl) DropKeep(reason); }
+    }
+
     // ------------------------------------------------------------------ WebSocket frames
 
-    // Returns the payload and opcode; null = connection closed (or a garbage length).
+    // Returns the payload and opcode; null = connection closed, or a frame that cannot be right.
     static byte[] ReadFrame(Stream s, out int opcode)
     {
         opcode = -1;
         byte[] h = ReadExact(s, 2);
         if (h == null) return null;
         opcode = h[0] & 0x0F;
+        bool masked = (h[1] & 0x80) != 0;   // a server must not mask, but read it right if one does
         long len = h[1] & 0x7F;
         if (len == 126) { byte[] e = ReadExact(s, 2); if (e == null) return null; len = (e[0] << 8) | e[1]; }
         else if (len == 127) { byte[] e = ReadExact(s, 8); if (e == null) return null; len = 0; for (int i = 0; i < 8; i++) len = (len << 8) | e[i]; }
-        if (len > 1048576) return null;
-        return len > 0 ? ReadExact(s, (int)len) : new byte[0];
+        if (len < 0 || len > MaxFrameBytes) return null;
+        byte[] mask = null;
+        if (masked) { mask = ReadExact(s, 4); if (mask == null) return null; }
+        byte[] data = len > 0 ? ReadExact(s, (int)len) : new byte[0];
+        if (data != null && mask != null) for (int i = 0; i < data.Length; i++) data[i] ^= mask[i % 4];
+        return data;
     }
 
     static byte[] ReadExact(Stream s, int count)
@@ -281,7 +298,8 @@ static partial class Program
         MemoryStream f = new MemoryStream();
         f.WriteByte((byte)(0x80 | opcode));
         if (data.Length < 126) f.WriteByte((byte)(0x80 | data.Length));
-        else { f.WriteByte(0x80 | 126); f.WriteByte((byte)(data.Length >> 8)); f.WriteByte((byte)(data.Length & 0xFF)); }
+        else if (data.Length <= 0xFFFF) { f.WriteByte(0x80 | 126); f.WriteByte((byte)(data.Length >> 8)); f.WriteByte((byte)(data.Length & 0xFF)); }
+        else { f.WriteByte(0x80 | 127); for (int i = 7; i >= 0; i--) f.WriteByte((byte)((long)data.Length >> (8 * i))); }
         byte[] mask = Guid.NewGuid().ToByteArray();
         f.Write(mask, 0, 4);
         for (int i = 0; i < data.Length; i++) f.WriteByte((byte)(data[i] ^ mask[i % 4]));

@@ -52,10 +52,29 @@ static class Backend
         candidates.Add(Path.Combine(exeDir, "src"));
         foreach (string c in candidates)
         {
-            string full = Path.GetFullPath(c);
+            string full;
+            try { full = Path.GetFullPath(c); } catch { continue; }   // a --src that is not a valid path
             if (File.Exists(Path.Combine(full, "Install.ps1")) && File.Exists(Path.Combine(full, "CouchCompanion.Core.ps1"))) { SrcDir = full; return true; }
         }
         return false;
+    }
+
+    // ------------------------------------------------------------------ session log
+
+    static readonly object logLock = new object();
+
+    // %LOCALAPPDATA%\CouchCompanion\setup-app.log: everything the scripts print, and unexpected errors.
+    public static void LogLine(string line)
+    {
+        lock (logLock)
+        {
+            try
+            {
+                Directory.CreateDirectory(HelperLogDir);
+                File.AppendAllText(Path.Combine(HelperLogDir, "setup-app.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + line + Environment.NewLine);
+            }
+            catch { }
+        }
     }
 
     // ------------------------------------------------------------------ running PowerShell
@@ -107,8 +126,9 @@ static class Backend
     public static List<TvInfo> FindTvs()
     {
         List<TvInfo> tvs = new List<TvInfo>();
+        // '|' separates the fields: a TV name containing one must not shift them
         string cmd = ". " + Quote(Path.Combine(SrcDir, "CouchCompanion.Core.ps1")) + "; " +
-                     "foreach ($t in @(Find-TvDevices)) { 'TV|{0}|{1}|{2}|{3}|{4}|{5}' -f $t.Ip, $t.Mac, $t.Name, $t.Model, $t.Network, $t.PowerState }";
+                     "foreach ($t in @(Find-TvDevices)) { 'TV|{0}|{1}|{2}|{3}|{4}|{5}' -f $t.Ip, $t.Mac, ($t.Name -replace '[|\\r\\n]', ' '), ($t.Model -replace '[|\\r\\n]', ' '), $t.Network, $t.PowerState }";
         RunCommand(cmd, delegate(string line)
         {
             if (!line.StartsWith("TV|")) return;
@@ -149,12 +169,22 @@ static class Backend
 
     static string ConfigPath { get { return Path.Combine(InstallDir, "config.json"); } }
 
+    // The installed settings, from config.json or (if that one is damaged) its .bak; null if neither reads.
     public static InstalledConfig LoadConfig()
     {
-        if (!File.Exists(ConfigPath)) return null;
+        return LoadConfig(ConfigPath) ?? LoadConfig(ConfigPath + ".bak");
+    }
+
+    static InstalledConfig LoadConfig(string path)
+    {
+        if (!File.Exists(path)) return null;
         try
         {
-            string json = File.ReadAllText(ConfigPath);
+            string json;
+            using (FileStream f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (StreamReader r = new StreamReader(f, Encoding.UTF8, true))
+                json = r.ReadToEnd().Trim();
+            if (!json.StartsWith("{") || !json.EndsWith("}")) return null;   // empty or cut off
             InstalledConfig c = new InstalledConfig();
             c.Ip = Str(json, "ip");
             c.Mac = Str(json, "mac");
@@ -164,7 +194,8 @@ static class Backend
             c.WakeOnInput = Bool(json, "wakeOnInput", false);
             c.KeepOff = Bool(json, "keepOffAfterRemote", false);
             Match g = Regex.Match(json, "\"wakeOnInputGraceSeconds\"\\s*:\\s*(\\d+)");
-            if (g.Success) c.GraceSeconds = int.Parse(g.Groups[1].Value);
+            int grace;
+            if (g.Success && int.TryParse(g.Groups[1].Value, out grace)) c.GraceSeconds = grace;
             return c;
         }
         catch { return null; }
@@ -213,8 +244,12 @@ static class Backend
 
     static bool ShutdownScriptRegistered()
     {
-        using (RegistryKey root = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Shutdown"))
-            return root != null && KeyMentions(root, "CouchCompanion");
+        try
+        {
+            using (RegistryKey root = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Shutdown"))
+                return root != null && KeyMentions(root, "CouchCompanion");
+        }
+        catch { return false; }   // a key that cannot be read: shown as "not registered", not as an error
     }
 
     static bool KeyMentions(RegistryKey key, string text)

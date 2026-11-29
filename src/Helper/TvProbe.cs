@@ -17,6 +17,7 @@ static partial class Program
     static volatile string lastKnownApp = "";        // "" = no known app on screen
 
     static bool tokenRejectLogged;
+    static string lastProbeError;
 
     static void SetTvState(string state)
     {
@@ -24,12 +25,7 @@ static partial class Program
         tvStateAt.Set();
     }
 
-    static void StartTvProbe()
-    {
-        Thread t = new Thread(TvProbeLoop);
-        t.IsBackground = true;
-        t.Start();
-    }
+    static void StartTvProbe() { StartThread("TV probe", TvProbeLoop); }
 
     static void TvProbeLoop()
     {
@@ -37,15 +33,18 @@ static partial class Program
         while (true)
         {
             Thread.Sleep(1000);
-            try
+            if ((KeptChannelOpen || InputSwitching) && (Clock.Now - lastProbe).TotalSeconds >= ProbeSeconds)
             {
-                if ((KeptChannelOpen || InputSwitching) && (DateTime.UtcNow - lastProbe).TotalSeconds >= ProbeSeconds)
+                lastProbe = Clock.Now;
+                try { ProbeTv(); lastProbeError = null; }
+                catch (Exception e)
                 {
-                    lastProbe = DateTime.UtcNow;
-                    ProbeTv();
+                    // logged once per kind of error, not every 3 s
+                    if (e.Message != lastProbeError) Log("TV probe error: " + e.Message);
+                    lastProbeError = e.Message;
                 }
-                HeartbeatKeptChannel();
             }
+            try { HeartbeatKeptChannel(); }
             catch (Exception e) { DropKeep("ping failed: " + e.Message); }
         }
     }
@@ -57,10 +56,13 @@ static partial class Program
         SetTvState(st);
         KeepIpControlArmed(st);
         if (!InputSwitching || st != TvOn) return;
+        // an input switch is reading the TV itself; two readers at once is what a TV that just
+        // came on handles worst
+        if (InputSwitchRunning) return;
 
         string inputBefore = lastKnownInput, appBefore = lastKnownApp;
         // app first, input second: ReadInput stamps the time both are valid from
-        string app = VisibleApp();
+        string app = VisibleApp(true);
         if (app != null) lastKnownApp = app;
         bool rejected;
         string input = ReadInput(out rejected);
@@ -68,5 +70,6 @@ static partial class Program
         if (app != null && app != appBefore) Log(app != "" ? "TV app on screen: " + app : "TV app closed");
         if (app == null) tvInputAt.Clear();   // app state unknown: do not trust the pair
         if (rejected && !tokenRejectLogged) { tokenRejectLogged = true; Log("IP Control token rejected - re-run the installer to pair again"); }
+        if (input != null) tokenRejectLogged = false;   // paired again meanwhile: report a new rejection again
     }
 }

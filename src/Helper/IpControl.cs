@@ -9,10 +9,8 @@
 //   - one request per connection, but an idle connection is kept open for at least 60 s.
 
 using System;
-using System.IO;
 using System.Net.Security;
 using System.Net.Sockets;
-using System.Security.Authentication;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -24,7 +22,7 @@ static partial class Program
     static byte[] IpControlRequest(string method, string extraParams)
     {
         string body = "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"" + method + "\",\"params\":{\"AccessToken\":\"" +
-                      ipControlToken + "\"" + (string.IsNullOrEmpty(extraParams) ? "" : "," + extraParams) + "}}";
+                      JsonEscape(ipControlToken) + "\"" + (string.IsNullOrEmpty(extraParams) ? "" : "," + extraParams) + "}}";
         byte[] bb = Encoding.UTF8.GetBytes(body);
         byte[] hb = Encoding.ASCII.GetBytes("POST / HTTP/1.1\r\nHost: " + tvIp + ":" + IpControlPort +
                                             "\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: " + bb.Length + "\r\n\r\n");
@@ -36,58 +34,44 @@ static partial class Program
 
     // Sends one request on a new connection; returns the response body, or null.
     // abortIf is checked right before the request is written (e.g. "too late, the PC slept meanwhile").
-    static string IpControl(string method, string extraParams, int connectMs = 3000, int receiveMs = 6000, Func<bool> abortIf = null)
+    // sent: the request was written - it may have reached the TV even when no answer came back,
+    // which matters before falling back to KEY_POWER (a toggle).
+    static string IpControl(string method, string extraParams, int connectMs, int receiveMs, Func<bool> abortIf, out bool sent)
     {
+        sent = false;
         byte[] request = IpControlRequest(method, extraParams);
+        TcpClient tcp = null;
+        SslStream ssl = null;
         try
         {
-            using (TcpClient tcp = new TcpClient())
-            {
-                IAsyncResult ar = tcp.BeginConnect(tvIp, IpControlPort, null, null);
-                if (!ar.AsyncWaitHandle.WaitOne(connectMs) || !tcp.Connected) return null;
-                tcp.EndConnect(ar);
-                tcp.ReceiveTimeout = receiveMs;
-                using (SslStream ssl = new SslStream(tcp.GetStream(), false, AcceptAnyCertificate))
-                {
-                    ssl.AuthenticateAsClient(tvIp, null, SslProtocols.Tls12, false);
-                    if (abortIf != null && abortIf()) return null;
-                    ssl.Write(request, 0, request.Length);
-                    ssl.Flush();
-                    return ReadHttpBody(ssl);
-                }
-            }
+            ssl = ConnectTls(IpControlPort, connectMs, receiveMs, out tcp);
+            if (ssl == null) return null;
+            if (abortIf != null && abortIf()) return null;
+            ssl.Write(request, 0, request.Length);
+            ssl.Flush();
+            sent = true;
+            int status;
+            return ReadHttpResponse(ssl, receiveMs, out status);
         }
         catch { return null; }
-        finally { Trim(); }
+        finally { Close(ssl, tcp); Trim(); }
     }
 
-    // Reads an HTTP response until Content-Length is satisfied; returns the body.
-    static string ReadHttpBody(Stream s)
+    static string IpControl(string method, string extraParams, int connectMs = 3000, int receiveMs = 6000, Func<bool> abortIf = null)
     {
-        MemoryStream ms = new MemoryStream();
-        byte[] buf = new byte[4096];
-        while (true)
-        {
-            int n = s.Read(buf, 0, buf.Length);
-            if (n <= 0) break;
-            ms.Write(buf, 0, n);
-            string t = Encoding.UTF8.GetString(ms.ToArray());
-            int i = t.IndexOf("\r\n\r\n");
-            if (i < 0) continue;
-            Match m = Regex.Match(t.Substring(0, i), "(?i)content-length:\\s*(\\d+)");
-            if (m.Success && Encoding.UTF8.GetByteCount(t.Substring(i + 4)) >= int.Parse(m.Groups[1].Value)) break;
-        }
-        string resp = Encoding.UTF8.GetString(ms.ToArray());
-        int h = resp.IndexOf("\r\n\r\n");
-        return h >= 0 ? resp.Substring(h + 4) : null;
+        bool sent;
+        return IpControl(method, extraParams, connectMs, receiveMs, abortIf, out sent);
     }
 
-    // Explicit power on/off. True if the TV answered.
-    static bool IpPower(bool on)
+    // The TV confirmed a powerControl request.
+    static bool PowerAnswered(string response) { return response != null && response.Contains("\"power\""); }
+
+    // Explicit power on/off. True if the TV answered; sent = the request at least left the PC.
+    static bool IpPower(bool on, out bool sent)
     {
+        sent = false;
         if (!HasIpControl) return false;
-        string r = IpControl("powerControl", "\"power\":\"" + (on ? "powerOn" : "powerOff") + "\"");
-        return r != null && r.Contains("\"power\"");
+        return PowerAnswered(IpControl("powerControl", "\"power\":\"" + (on ? "powerOn" : "powerOff") + "\"", 3000, 6000, null, out sent));
     }
 
     // Current input ("HDMI1"...), or null. Also updates the TV picture (TvProbe.cs).
@@ -113,6 +97,8 @@ static partial class Program
     const int ArmRenewSeconds = 30;
     const int ArmMaxAgeSeconds = 45;
 
+    enum ArmedResult { NotArmed, NoAnswer, Answered }   // NotArmed: nothing was written
+
     static readonly object armedLock = new object();
     static TcpClient armedTcp;
     static SslStream armedSsl;
@@ -124,58 +110,69 @@ static partial class Program
         if (!HasIpControl) return;
         if (tvState != TvOn) { DisarmIpControl(); return; }
         bool needArm;
-        lock (armedLock) needArm = armedSsl == null || (DateTime.UtcNow - armedAt).TotalSeconds >= ArmRenewSeconds;
+        lock (armedLock)
+            needArm = armedSsl == null || (Clock.Now - armedAt).TotalSeconds >= ArmRenewSeconds || !StillOpen(armedTcp);
         if (needArm) ArmIpControl();
     }
 
     static void ArmIpControl()
     {
-        TcpClient tcp = new TcpClient();
-        try
+        int epoch = PowerEpoch;
+        TcpClient tcp;
+        SslStream ssl = ConnectTls(IpControlPort, 2000, 3000, out tcp);
+        if (ssl == null) return;
+        lock (armedLock)
         {
-            IAsyncResult ar = tcp.BeginConnect(tvIp, IpControlPort, null, null);
-            if (!ar.AsyncWaitHandle.WaitOne(2000) || !tcp.Connected) { tcp.Close(); return; }
-            tcp.EndConnect(ar);
-            tcp.ReceiveTimeout = 3000;
-            SslStream ssl = new SslStream(tcp.GetStream(), false, AcceptAnyCertificate);
-            ssl.AuthenticateAsClient(tvIp, null, SslProtocols.Tls12, false);
-            DisarmIpControl();
-            lock (armedLock) { armedTcp = tcp; armedSsl = ssl; armedAt = DateTime.UtcNow; }
+            // opened before a sleep or resume that happened meanwhile: dead after it
+            if (PowerEpoch != epoch) { Close(ssl, tcp); return; }
+            Close(armedSsl, armedTcp);
+            armedTcp = tcp; armedSsl = ssl; armedAt = Clock.Now;
         }
-        catch { try { tcp.Close(); } catch { } }
     }
 
     static void DisarmIpControl()
     {
         lock (armedLock)
         {
-            try { if (armedSsl != null) armedSsl.Close(); } catch { }
-            try { if (armedTcp != null) armedTcp.Close(); } catch { }
+            Close(armedSsl, armedTcp);
             armedSsl = null; armedTcp = null;
         }
     }
 
-    // Writes "powerOff" on the armed connection. True if the request left the PC.
-    static bool FireArmedPowerOff()
+    // An idle connection the TV has closed (or sent anything on - a TLS close alert) reads as readable.
+    static bool StillOpen(TcpClient tcp)
     {
+        try { return tcp != null && tcp.Client != null && tcp.Connected && !tcp.Client.Poll(0, SelectMode.SelectRead); }
+        catch { return false; }
+    }
+
+    // Writes "powerOff" on the armed connection and waits up to answerMs for the TV's answer. One
+    // request per connection: the connection is used up either way.
+    static ArmedResult FireArmedPowerOff(int answerMs)
+    {
+        TcpClient tcp;
+        SslStream ssl;
         lock (armedLock)
         {
-            if (armedSsl == null || (DateTime.UtcNow - armedAt).TotalSeconds > ArmMaxAgeSeconds) return false;
-            try
-            {
-                byte[] req = IpControlRequest("powerControl", "\"power\":\"powerOff\"");
-                armedSsl.Write(req, 0, req.Length);
-                armedSsl.Flush();
-                return true;
-            }
-            catch { return false; }
-            finally
-            {
-                // one request per connection; give it a moment to leave before closing
-                SslStream s = armedSsl; TcpClient t = armedTcp;
-                armedSsl = null; armedTcp = null;
-                ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(500); try { s.Close(); } catch { } try { t.Close(); } catch { } });
-            }
+            tcp = armedTcp; ssl = armedSsl;
+            armedTcp = null; armedSsl = null;
+            if (ssl == null) return ArmedResult.NotArmed;
+            if ((Clock.Now - armedAt).TotalSeconds > ArmMaxAgeSeconds || !StillOpen(tcp)) { Close(ssl, tcp); return ArmedResult.NotArmed; }
         }
+        try
+        {
+            byte[] req = IpControlRequest("powerControl", "\"power\":\"powerOff\"");
+            ssl.Write(req, 0, req.Length);
+            ssl.Flush();
+        }
+        catch { Close(ssl, tcp); return ArmedResult.NotArmed; }
+        try
+        {
+            tcp.ReceiveTimeout = answerMs;
+            int status;
+            return PowerAnswered(ReadHttpResponse(ssl, answerMs, out status)) ? ArmedResult.Answered : ArmedResult.NoAnswer;
+        }
+        catch { return ArmedResult.NoAnswer; }
+        finally { Close(ssl, tcp); }
     }
 }

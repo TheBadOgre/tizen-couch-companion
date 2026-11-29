@@ -8,24 +8,28 @@ static partial class Program
 {
     static readonly int[] WolPorts = { 9, 7, 40000 };
 
+    // null if there is no MAC to wake.
     static byte[] MagicPacket()
     {
+        byte[] mac = tvMac;
+        if (mac == null || mac.Length != 6) return null;
         byte[] packet = new byte[102];
         for (int i = 0; i < 6; i++) packet[i] = 0xFF;
-        for (int i = 6; i < 102; i++) packet[i] = tvMac[(i - 6) % 6];
+        for (int i = 6; i < 102; i++) packet[i] = mac[(i - 6) % 6];
         return packet;
     }
 
     static void SendWol(UdpClient udp, byte[] packet)
     {
+        string ip = tvIp;
         string subnetBroadcast = null;
-        string[] o = tvIp.Split('.');
-        if (o.Length == 4) subnetBroadcast = o[0] + "." + o[1] + "." + o[2] + ".255";
+        string[] o = ip.Split('.');
+        if (o.Length == 4) subnetBroadcast = o[0] + "." + o[1] + "." + o[2] + ".255";   // home networks are /24
         foreach (int port in WolPorts)
         {
             SendUdp(udp, packet, "255.255.255.255", port);
             if (subnetBroadcast != null) SendUdp(udp, packet, subnetBroadcast, port);
-            SendUdp(udp, packet, tvIp, port);
+            SendUdp(udp, packet, ip, port);
         }
     }
 

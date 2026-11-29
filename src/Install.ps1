@@ -46,7 +46,11 @@ function Ask([string]$Text, [bool]$Default = $true) {
     if (-not $a) { return $Default }
     $a -match '^(y|s)'
 }
-function Fail([string]$Text) { Write-Host "`n   $Text" -ForegroundColor Red; exit 1 }
+function Fail([string]$Text) {
+    Write-Host "`n   $Text" -ForegroundColor Red
+    try { Stop-Transcript | Out-Null } catch {}
+    exit 1
+}
 
 Write-Host ''
 Write-Host '  Couch Companion' -ForegroundColor White
@@ -95,8 +99,11 @@ for ($i = 0; $i -lt $tvs.Count; $i++) {
 $tv = $tvs[0]
 if ($tvs.Count -gt 1) {
     if ($Unattended) { Fail (T 'More than one TV found: choose one with -TvAddress <ip>.' 'Mais de uma TV encontrada: escolha com -TvAddress <ip>.') }
-    $n = Read-Host (T '   Which one? (number)' '   Qual delas? (numero)')
-    $tv = $tvs[[int]$n - 1]
+    $n = 0
+    while (-not ([int]::TryParse((Read-Host (T '   Which one? (number)' '   Qual delas? (numero)')), [ref]$n) -and $n -ge 1 -and $n -le $tvs.Count)) {
+        Warn ((T 'Enter a number from 1 to {0}.' 'Digite um numero de 1 a {0}.') -f $tvs.Count)
+    }
+    $tv = $tvs[$n - 1]
 }
 if (-not $tv.Mac) { Fail (T 'Could not read the TV MAC address (needed for Wake-on-LAN).' 'Nao consegui ler o endereco MAC da TV (necessario para o Wake-on-LAN).') }
 if ($tv.Network -eq 'wireless') { Warn (T 'TV is on Wi-Fi: it works, but commands are occasionally lost. A network cable is strongly recommended.' 'A TV esta no Wi-Fi: funciona, mas as vezes um comando se perde. Cabo de rede e bem mais confiavel.') }
@@ -110,7 +117,12 @@ foreach ($f in 'CouchCompanion.ps1', 'CouchCompanion.Core.ps1', 'CouchCompanion.
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination $script:InstallDir -Force
 }
 $cfgPath = Join-Path $script:InstallDir 'config.json'
-$old = if (Test-Path -LiteralPath $cfgPath) { Get-TvConfig $cfgPath } else { $null }
+$old = $null
+if (Test-Path -LiteralPath $cfgPath) {
+    # A damaged config (and backup) must not stop a reinstall - that is how it gets repaired.
+    try { $old = Get-TvConfig $cfgPath }
+    catch { Warn ((T 'Previous settings unreadable, starting fresh (the TV will ask to allow this PC again): ' 'Configuracoes anteriores ilegiveis, comecando do zero (a TV vai pedir para permitir este PC de novo): ') + $_.Exception.Message) }
+}
 $cfg = [pscustomobject]@{
     name          = "Couch Companion ($env:COMPUTERNAME)"
     ip            = $tv.Ip
@@ -122,10 +134,11 @@ $cfg = [pscustomobject]@{
     keepOffAfterRemote = $false
     pcInput       = $(if ($old) { [string]$old.pcInput } else { '' })
     ipControlToken = $(if ($old) { [string]$old.ipControlToken } else { '' })   # the TV keeps one; re-pairing invalidates it
+    tvApps        = $(if ($old) { @($old.tvApps) } else { @() })   # apps added by hand (README: TV apps)
     _path         = $cfgPath
 }
 Save-TvConfig $cfg
-Protect-InstallDir
+if (-not (Protect-InstallDir)) { Warn (T 'Could not restrict the permissions of the install folder (icacls failed).' 'Nao foi possivel restringir as permissoes da pasta de instalacao (icacls falhou).') }
 $script:TvLogPath = Join-Path $script:InstallDir 'CouchCompanion.log'
 $script:TvLogTag = 'Install'
 
@@ -174,10 +187,11 @@ Save-TvConfig $cfg
 # ignored by newer models.
 if (-not $PSBoundParameters.ContainsKey('PcInput')) {
     $default = if ($cfg.pcInput) { $cfg.pcInput } else { 'HDMI1' }
-    $PcInput = Read-Host ((T '   Which TV input is this PC connected to? (HDMI1-HDMI4, "-" = never switch) [{0}]' '   Em qual entrada da TV este PC esta ligado? (HDMI1-HDMI4, "-" = nunca trocar) [{0}]') -f $default)
+    if ($Unattended) { $PcInput = $default }
+    else { $PcInput = Read-Host ((T '   Which TV input is this PC connected to? (HDMI1-HDMI4, "-" = never switch) [{0}]' '   Em qual entrada da TV este PC esta ligado? (HDMI1-HDMI4, "-" = nunca trocar) [{0}]') -f $default) }
     if (-not $PcInput) { $PcInput = $default }
 }
-$PcInput = $PcInput.Trim().ToUpper()
+$PcInput = ([string]$PcInput).Trim().ToUpper()
 if ($PcInput -eq '-' -or $PcInput -eq 'NONE') { $PcInput = '' }
 if ($PcInput -and $PcInput -notmatch '^HDMI[1-4]$') { Warn ((T 'Unknown input "{0}" - input switching disabled.' 'Entrada desconhecida "{0}" - troca de entrada desativada.') -f $PcInput); $PcInput = '' }
 $cfg.pcInput = $PcInput

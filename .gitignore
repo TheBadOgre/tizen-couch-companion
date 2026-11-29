@@ -5,8 +5,10 @@ build/
 *.dll
 *.pdb
 
-# Local runtime data: config.json holds the TV pairing tokens
+# Local runtime data: config.json (and its .bak / .tmp copies) holds the TV pairing tokens
 config.json
+config.json.bak
+config.json.tmp
 last-wake.txt
 *.log
 

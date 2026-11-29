@@ -35,6 +35,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $ConfigPath) { $ConfigPath = Join-Path $here 'config.json' }
+elseif (-not [IO.Path]::IsPathRooted($ConfigPath)) { $ConfigPath = Join-Path (Get-Location).ProviderPath $ConfigPath }
 . (Join-Path $here 'CouchCompanion.Core.ps1')
 $script:TvLogTag = $Action
 if ($Action -ne 'Discover') { $script:TvLogPath = Join-Path (Split-Path -Parent $ConfigPath) 'CouchCompanion.log' }
@@ -93,6 +94,9 @@ try {
         }
     }
 } catch {
-    Write-TvLog "ERROR: $($_.Exception.Message)"
+    # where it happened, so a log line is enough to find it
+    $at = $_.InvocationInfo
+    $where = if ($at -and $at.ScriptName) { " ($(Split-Path -Leaf $at.ScriptName) line $($at.ScriptLineNumber))" } else { '' }
+    Write-TvLog "ERROR: $($_.Exception.Message)$where"
     exit 1
 }

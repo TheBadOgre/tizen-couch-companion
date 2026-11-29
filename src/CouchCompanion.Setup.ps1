@@ -194,8 +194,16 @@ function Build-Watcher([string]$SourceDir) {
     try { $out = & $csc /nologo /target:winexe /optimize+ "/out:$new" (Join-Path $SourceDir '*.cs') 2>&1 | Out-String }
     finally { $ErrorActionPreference = $eap }
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $new)) { throw "watcher build failed: $out" }
-    Stop-Watcher
-    Move-Item -LiteralPath $new -Destination $script:WatcherExe -Force
+    # The helper task re-runs every 5 min in every session: a copy may start again between stopping
+    # it and the swap, and keep the exe locked. Stop and try again a few times.
+    for ($try = 1; ; $try++) {
+        Stop-Watcher
+        try { Move-Item -LiteralPath $new -Destination $script:WatcherExe -Force -ErrorAction Stop; break }
+        catch {
+            if ($try -ge 3) { throw "could not replace $($script:WatcherExe): $($_.Exception.Message)" }
+            Start-Sleep -Seconds 1
+        }
+    }
 }
 
 function Register-WatcherTask {
@@ -279,5 +287,7 @@ function Remove-LegacyInstall {
 
 function Protect-InstallDir {
     # Runs as SYSTEM, so only SYSTEM and Administrators may change it; users can read.
+    # $false if icacls failed (the folder then keeps the default ProgramData permissions).
     & icacls.exe $script:InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+    $LASTEXITCODE -eq 0
 }

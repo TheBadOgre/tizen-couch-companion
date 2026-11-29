@@ -7,6 +7,7 @@
 using System;
 using System.Security.Principal;
 using System.Windows;
+using System.Windows.Threading;
 
 static class Program
 {
@@ -15,8 +16,19 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        // An unexpected error ends up in setup-app.log and in a message, not in a crash dialog.
+        AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
+        {
+            Backend.LogLine("CRASH: " + e.ExceptionObject);
+        };
         Application app = new Application();
         app.ShutdownMode = ShutdownMode.OnMainWindowClose;
+        app.DispatcherUnhandledException += delegate(object s, DispatcherUnhandledExceptionEventArgs e)
+        {
+            Backend.LogLine("UNEXPECTED: " + e.Exception);
+            e.Handled = true;
+            try { MessageBox.Show(S.Unexpected + "\n\n" + e.Exception.Message, S.AppTitle, MessageBoxButton.OK, MessageBoxImage.Error); } catch { }
+        };
 
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
         {
